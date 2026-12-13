@@ -1,4 +1,5 @@
-// Saves the camera list on the phone (DataStore, the whole list stored as one encrypted JSON string).
+// Saves the camera list and the recording server on the phone
+// (DataStore, each stored as one encrypted JSON string).
 package pl.domowe.kamery
 
 import android.content.Context
@@ -17,11 +18,20 @@ import org.json.JSONObject
 import java.security.GeneralSecurityException
 
 // previewUrl: optional lighter stream for the grid; empty means "use url".
-data class Camera(val id: String, val name: String, val url: String, val previewUrl: String = "")
+// recordingsFolder: this camera's folder, relative to the recording server address;
+// empty means "no recordings".
+data class Camera(
+    val id: String,
+    val name: String,
+    val url: String,
+    val previewUrl: String = "",
+    val recordingsFolder: String = "",
+)
 
 // Stage 2 stored the list as plain text under this key; it is encrypted on first start.
 private val PLAIN_KEY = stringPreferencesKey("cameras_json")
 private val ENCRYPTED_KEY = stringPreferencesKey("cameras_enc")
+private val SERVER_KEY = stringPreferencesKey("recording_server_enc")
 
 private val Context.dataStore by preferencesDataStore(
     name = "cameras",
@@ -48,6 +58,25 @@ class CameraStore(context: Context) {
     val cameras: Flow<List<Camera>> = dataStore.data
         .map { prefs -> read(prefs) }
         .flowOn(Dispatchers.IO)
+
+    val recordingServer: Flow<RecordingServer?> = dataStore.data
+        .map { prefs -> readServer(prefs) }
+        .flowOn(Dispatchers.IO)
+
+    // null removes the saved server.
+    suspend fun saveRecordingServer(server: RecordingServer?) {
+        dataStore.edit { prefs ->
+            if (server == null) {
+                prefs.remove(SERVER_KEY)
+            } else {
+                val json = JSONObject()
+                    .put("address", server.address)
+                    .put("user", server.user)
+                    .put("password", server.password)
+                prefs[SERVER_KEY] = Crypto.encrypt(json.toString())
+            }
+        }
+    }
 
     // Adds a new camera or replaces the one with the same id.
     suspend fun save(camera: Camera) {
@@ -99,6 +128,17 @@ private fun read(prefs: Preferences): List<Camera> {
     }
 }
 
+private fun readServer(prefs: Preferences): RecordingServer? {
+    val data = prefs[SERVER_KEY] ?: return null
+    return try {
+        val obj = JSONObject(Crypto.decrypt(data))
+        RecordingServer(obj.getString("address"), obj.getString("user"), obj.getString("password"))
+    } catch (e: GeneralSecurityException) {
+        Log.w("CameraStore", "Cannot decrypt recording server, ignoring it", e)
+        null
+    }
+}
+
 private fun encode(cameras: List<Camera>): String {
     val array = JSONArray()
     cameras.forEach {
@@ -108,6 +148,7 @@ private fun encode(cameras: List<Camera>): String {
                 .put("name", it.name)
                 .put("url", it.url)
                 .put("previewUrl", it.previewUrl)
+                .put("recordingsFolder", it.recordingsFolder)
         )
     }
     return array.toString()
@@ -123,6 +164,7 @@ private fun decode(json: String): List<Camera> {
             url = obj.getString("url"),
             // Missing in cameras saved before the grid was added.
             previewUrl = obj.optString("previewUrl", ""),
+            recordingsFolder = obj.optString("recordingsFolder", ""),
         )
     }
 }

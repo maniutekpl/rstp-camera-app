@@ -30,7 +30,9 @@ import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -94,13 +96,16 @@ private const val SCREEN_EDIT = "edit"
 private const val SCREEN_VIEW = "view"
 private const val SCREEN_GRID = "grid"
 private const val SCREEN_SCAN = "scan"
+private const val SCREEN_SERVER = "server"
+private const val SCREEN_RECORDINGS = "recordings"
 
-private const val PREFS_SETTINGS = "settings"
-private const val KEY_SOUND_MUTED = "sound_muted"
+const val PREFS_SETTINGS = "settings"
+const val KEY_SOUND_MUTED = "sound_muted"
 
 @Composable
 fun App(store: CameraStore) {
     val cameras by store.cameras.collectAsState(initial = null)
+    val recordingServer by store.recordingServer.collectAsState(initial = null)
     var screen by rememberSaveable { mutableStateOf(SCREEN_LIST) }
     // Camera for the edit/view screen; null on the edit screen means "new camera".
     var cameraId by rememberSaveable { mutableStateOf<String?>(null) }
@@ -111,7 +116,11 @@ fun App(store: CameraStore) {
     val scope = rememberCoroutineScope()
 
     val goBack = {
-        screen = if (screen == SCREEN_VIEW && fromGrid) SCREEN_GRID else SCREEN_LIST
+        screen = when {
+            screen == SCREEN_RECORDINGS -> SCREEN_VIEW
+            screen == SCREEN_VIEW && fromGrid -> SCREEN_GRID
+            else -> SCREEN_LIST
+        }
     }
     BackHandler(enabled = screen != SCREEN_LIST) { goBack() }
 
@@ -122,6 +131,7 @@ fun App(store: CameraStore) {
         SCREEN_EDIT -> EditScreen(
             camera = selected ?: draft,
             isNew = selected == null,
+            recordingServer = recordingServer,
             onSave = { camera ->
                 scope.launch { store.save(camera) }
                 screen = SCREEN_LIST
@@ -133,7 +143,18 @@ fun App(store: CameraStore) {
             onCancel = { screen = SCREEN_LIST },
         )
         SCREEN_VIEW -> selected?.let { camera ->
-            ViewScreen(camera = camera, onBack = goBack)
+            ViewScreen(
+                camera = camera,
+                // null hides the button: no server or no folder assigned to this camera.
+                onRecordings = { screen = SCREEN_RECORDINGS }
+                    .takeIf { recordingServer != null && camera.recordingsFolder.isNotEmpty() },
+                onBack = goBack,
+            )
+        }
+        SCREEN_RECORDINGS -> recordingServer?.let { server ->
+            selected?.let { camera ->
+                RecordingsScreen(camera = camera, server = server, onBack = goBack)
+            }
         }
         SCREEN_GRID -> GridScreen(
             cameras = list,
@@ -157,6 +178,12 @@ fun App(store: CameraStore) {
             },
             onBack = goBack,
         )
+        SCREEN_SERVER -> RecordingServerScreen(
+            saved = recordingServer,
+            onSave = { server -> scope.launch { store.saveRecordingServer(server) } },
+            onDelete = { scope.launch { store.saveRecordingServer(null) } },
+            onBack = goBack,
+        )
         else -> ListScreen(
             cameras = list,
             onOpen = { camera ->
@@ -166,6 +193,7 @@ fun App(store: CameraStore) {
             },
             onGrid = { screen = SCREEN_GRID },
             onScan = { screen = SCREEN_SCAN },
+            onServer = { screen = SCREEN_SERVER },
             onEdit = { camera ->
                 cameraId = camera.id
                 screen = SCREEN_EDIT
@@ -186,6 +214,7 @@ fun ListScreen(
     onOpen: (Camera) -> Unit,
     onGrid: () -> Unit,
     onScan: () -> Unit,
+    onServer: () -> Unit,
     onEdit: (Camera) -> Unit,
     onMove: (Camera, offset: Int) -> Unit,
     onAdd: () -> Unit,
@@ -223,6 +252,7 @@ fun ListScreen(
                     OutlinedButton(onClick = onGrid) { Text("Wszystkie kamery") }
                 }
             }
+            OutlinedButton(onClick = onServer) { Text("Serwer nagrań") }
             if (cameras.isEmpty()) {
                 Text("Brak kamer. Wyszukaj je w sieci albo dodaj ręcznie przyciskiem na dole.")
             }
@@ -272,6 +302,7 @@ fun ListScreen(
 fun EditScreen(
     camera: Camera?,
     isNew: Boolean,
+    recordingServer: RecordingServer?,
     onSave: (Camera) -> Unit,
     onDelete: (String) -> Unit,
     onCancel: () -> Unit,
@@ -279,6 +310,8 @@ fun EditScreen(
     var name by rememberSaveable { mutableStateOf(camera?.name ?: "") }
     var url by rememberSaveable { mutableStateOf(camera?.url ?: "rtsp://") }
     var previewUrl by rememberSaveable { mutableStateOf(camera?.previewUrl ?: "") }
+    var recordingsFolder by rememberSaveable { mutableStateOf(camera?.recordingsFolder ?: "") }
+    var pickFolder by remember { mutableStateOf(false) }
     var confirmDelete by remember { mutableStateOf(false) }
     val trimmedUrl = url.trim()
     val urlValid = trimmedUrl.startsWith("rtsp://", ignoreCase = true) && trimmedUrl.length > 7
@@ -290,8 +323,9 @@ fun EditScreen(
         Column(
             modifier = Modifier
                 .padding(innerPadding)
-                .padding(16.dp)
-                .fillMaxSize(),
+                .fillMaxSize()
+                .verticalScroll(rememberScrollState())
+                .padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             Text(
@@ -330,11 +364,23 @@ fun EditScreen(
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
                 modifier = Modifier.fillMaxWidth(),
             )
+            if (recordingServer != null) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        "Folder nagrań: ${recordingsFolder.ifEmpty { "brak" }}",
+                        modifier = Modifier.weight(1f),
+                    )
+                    if (recordingsFolder.isNotEmpty()) {
+                        TextButton(onClick = { recordingsFolder = "" }) { Text("Wyczyść") }
+                    }
+                    OutlinedButton(onClick = { pickFolder = true }) { Text("Wybierz") }
+                }
+            }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Button(
                     onClick = {
                         val id = camera?.id ?: UUID.randomUUID().toString()
-                        onSave(Camera(id, name.trim(), trimmedUrl, trimmedPreviewUrl))
+                        onSave(Camera(id, name.trim(), trimmedUrl, trimmedPreviewUrl, recordingsFolder))
                     },
                     enabled = name.isNotBlank() && urlValid && previewUrlValid,
                 ) { Text("Zapisz") }
@@ -346,6 +392,17 @@ fun EditScreen(
                 }
             }
         }
+    }
+
+    if (pickFolder && recordingServer != null) {
+        RecordingsFolderDialog(
+            server = recordingServer,
+            onPick = { folder ->
+                recordingsFolder = folder
+                pickFolder = false
+            },
+            onDismiss = { pickFolder = false },
+        )
     }
 
     if (confirmDelete && camera != null) {
@@ -364,7 +421,7 @@ fun EditScreen(
 }
 
 @Composable
-fun ViewScreen(camera: Camera, onBack: () -> Unit) {
+fun ViewScreen(camera: Camera, onRecordings: (() -> Unit)?, onBack: () -> Unit) {
     var status by remember { mutableStateOf("Łączenie…") }
     // Bumped on "Połącz ponownie" to recreate the player.
     var attempt by remember { mutableIntStateOf(0) }
@@ -394,6 +451,9 @@ fun ViewScreen(camera: Camera, onBack: () -> Unit) {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedButton(onClick = onBack) { Text("Wróć") }
                 Button(onClick = { attempt++ }) { Text("Połącz ponownie") }
+            }
+            if (onRecordings != null) {
+                OutlinedButton(onClick = onRecordings) { Text("Nagrania") }
             }
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
@@ -507,7 +567,7 @@ private fun CameraTile(camera: Camera, onClick: () -> Unit) {
 
 // Stops the screen from turning off while this composable is shown.
 @Composable
-private fun KeepScreenOn() {
+fun KeepScreenOn() {
     val view = LocalView.current
     DisposableEffect(Unit) {
         view.keepScreenOn = true
@@ -517,7 +577,7 @@ private fun KeepScreenOn() {
 
 // Hides the status and navigation bars; a swipe from the screen edge shows them briefly.
 @Composable
-private fun HideSystemBars(hidden: Boolean) {
+fun HideSystemBars(hidden: Boolean) {
     val view = LocalView.current
     DisposableEffect(hidden) {
         val window = (view.context as Activity).window

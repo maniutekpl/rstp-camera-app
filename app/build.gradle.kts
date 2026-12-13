@@ -31,6 +31,13 @@ android {
         compose = true
     }
 
+    // BouncyCastle (used by smbj) carries a file that clashes with other libraries; not needed on Android.
+    packaging {
+        resources {
+            excludes += "META-INF/versions/9/OSGI-INF/MANIFEST.MF"
+        }
+    }
+
     // LibVLC ships ~50 MB of native code per CPU type, so build one APK per phone CPU
     // instead of one APK with all four. x86/x86_64 (emulators only) are left out.
     splits {
@@ -55,4 +62,7 @@ dependencies {
 
     // VLC engine: decodes RTSP streams from most camera brands.
     implementation("org.videolan.android:libvlc-all:3.7.7")
+
+    // Lists recording folders on a network share (SMB 2/3).
+    implementation("com.hierynomus:smbj:0.15.0")
 }

@@ -32,8 +32,12 @@ Wymagany Android 7.0 lub nowszy.
   Przycisk **Wycisz** wyłącza dźwięk; aplikacja pamięta ten wybór dla wszystkich kamer.
 - **Wszystkie kamery** — siatka z obrazem z każdej kamery (bez dźwięku). Używa lżejszego
   „adresu podglądu”, a gdy ten nie działa, przełącza się na główny strumień.
+- **Nagrania** — odtwarzanie plików zapisanych przez [Shinobi](https://shinobi.video/) na udziale
+  sieciowym (SMB). W **Serwer nagrań** wpisz adres folderu (np. `\\192.168.1.50\nagrania`), login
+  i hasło, a w edycji każdej kamery wybierz jej folder. W podglądzie kamery pojawi się przycisk
+  **Nagrania**: wybierasz dzień i godzinę, możesz przewijać i włączyć pełny ekran.
 - Gdy kamera zgubi połączenie albo obraz się zatrzyma, aplikacja sama łączy się ponownie.
-- Lista kamer (razem z hasłami) jest zaszyfrowana na telefonie i nie trafia do kopii zapasowej w chmurze.
+- Lista kamer i dane serwera nagrań (razem z hasłami) są zaszyfrowane na telefonie i nie trafiają do kopii zapasowej w chmurze.
 
 ### Adresy RTSP
 
