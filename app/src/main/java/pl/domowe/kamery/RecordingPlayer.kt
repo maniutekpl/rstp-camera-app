@@ -49,6 +49,9 @@ class RecordingSession(
     private val server: RecordingServer,
     private val path: String,
     private val scope: CoroutineScope,
+    private val startAt: Long = 0,
+    // Called when the recording was played to its end.
+    private val onFinished: () -> Unit = {},
 ) {
     private val libVlc = LibVLC(context, arrayListOf("--file-caching=1000"))
     val player = MediaPlayer(libVlc)
@@ -67,10 +70,14 @@ class RecordingSession(
         private set
 
     // Milliseconds; length is 0 until the recording is open.
-    var position by mutableLongStateOf(0L)
+    var position by mutableLongStateOf(startAt)
         private set
     var length by mutableLongStateOf(0L)
         private set
+
+    // Bytes available when the recording was opened; 0 if not known.
+    val openedSize: Long
+        get() = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) file?.size ?: 0 else 0
 
     init {
         player.setEventListener { event -> onEvent(event) }
@@ -78,13 +85,13 @@ class RecordingSession(
 
     fun start() {
         if (file == null || Build.VERSION.SDK_INT < Build.VERSION_CODES.O) {
-            play(0)
+            play(startAt)
             return
         }
         scope.launch {
             try {
                 descriptor = withContext(Dispatchers.IO) { file.open(context) }
-                play(0)
+                play(startAt)
             } catch (e: IOException) {
                 status = "Błąd: ${e.message}"
             }
@@ -181,8 +188,12 @@ class RecordingSession(
             MediaPlayer.Event.EndReached -> {
                 playing = false
                 ended = true
-                status = if (position < length - EARLY_END_MS) "Przerwane, sprawdź połączenie"
-                else "Koniec nagrania"
+                if (position < length - EARLY_END_MS) {
+                    status = "Przerwane, sprawdź połączenie"
+                } else {
+                    status = "Koniec nagrania"
+                    onFinished()
+                }
             }
         }
     }

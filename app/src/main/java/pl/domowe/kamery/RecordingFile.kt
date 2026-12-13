@@ -47,6 +47,11 @@ class RecordingFile(private val server: RecordingServer, private val path: Strin
     @Volatile
     private var cancelled = false
 
+    // Size of the recording when it was opened; a recording in progress grows later.
+    @Volatile
+    var size = 0L
+        private set
+
     // Throws IOException with a message for the user.
     fun open(context: Context): ParcelFileDescriptor {
         var opened: ParcelFileDescriptor? = null
@@ -89,6 +94,7 @@ class RecordingFile(private val server: RecordingServer, private val path: Strin
             null,
         )
         val reader = SmbReader(file)
+        size = reader.size
         val header = buildMp4Header(reader, pool) ?: ByteArray(0)
         val thread = HandlerThread("recording-reader").apply { start() }
         val storage = context.getSystemService(StorageManager::class.java)

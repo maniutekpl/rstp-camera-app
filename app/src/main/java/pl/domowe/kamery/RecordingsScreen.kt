@@ -53,15 +53,35 @@ import java.util.Locale
 
 private const val SKIP_MS = 30_000L
 
-// day: "2026-12-13"; startSeconds: start counted from midnight.
-private data class Recording(val fileName: String, val day: String, val startSeconds: Long)
+// Growth worth continuing with while the camera is still recording the file.
+private const val MIN_CONTINUE_MS = 10_000L
+
+// day: "2026-12-13"; startSeconds: start counted from midnight; size in bytes.
+private data class Recording(
+    val fileName: String,
+    val day: String,
+    val startSeconds: Long,
+    val size: Long,
+)
+
+// startAt: position to start from, in milliseconds.
+private data class Playback(val recording: Recording, val startAt: Long = 0)
+
+// The recording made right after this one; the list is sorted newest first.
+private fun List<Recording>.after(recording: Recording) =
+    lastOrNull { it.fileName > recording.fileName }
 
 // Shinobi names recordings after their start, e.g. "2026-12-13T20-15-00.mp4".
 private val FILE_NAME = Regex("""(\d{4}-\d{2}-\d{2})T(\d{2})-(\d{2})-(\d{2}).*\.mp4""")
 
 private fun parseRecording(entry: SmbEntry): Recording? {
     val (day, hours, minutes, seconds) = FILE_NAME.matchEntire(entry.name)?.destructured ?: return null
-    return Recording(entry.name, day, hours.toLong() * 3600 + minutes.toLong() * 60 + seconds.toLong())
+    return Recording(
+        fileName = entry.name,
+        day = day,
+        startSeconds = hours.toLong() * 3600 + minutes.toLong() * 60 + seconds.toLong(),
+        size = entry.size,
+    )
 }
 
 // "2026-12-13" → "nd., 13 gru"
@@ -88,7 +108,7 @@ fun RecordingsScreen(camera: Camera, server: RecordingServer, onBack: () -> Unit
     var attempt by remember { mutableIntStateOf(0) }
     // null shows the newest day.
     var chosenDay by remember { mutableStateOf<String?>(null) }
-    var playing by remember { mutableStateOf<Recording?>(null) }
+    var playing by remember { mutableStateOf<Playback?>(null) }
     var fullscreenTapped by remember { mutableStateOf(false) }
     var controlsVisible by remember { mutableStateOf(true) }
     val landscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
@@ -102,6 +122,34 @@ fun RecordingsScreen(camera: Camera, server: RecordingServer, onBack: () -> Unit
         } catch (e: IOException) {
             error = e.message
         }
+    }
+
+    // Plays what the camera recorded next. The newest recording may have grown or got a successor
+    // since the list was loaded, so in that case the list is read again first.
+    suspend fun playNext(finished: Playback, session: RecordingSession) {
+        val recording = finished.recording
+        var next = recordings?.after(recording)
+        if (next == null) {
+            val fresh = try {
+                listSmb(server, folder).mapNotNull { parseRecording(it) }
+            } catch (e: IOException) {
+                return // already logged; the player keeps showing "Koniec nagrania"
+            }
+            recordings = fresh
+            next = fresh.after(recording)
+            val opened = session.openedSize
+            val size = fresh.find { it.fileName == recording.fileName }?.size ?: 0
+            if (opened in 1 until size) {
+                val grownMs = (size - opened) * session.length / opened
+                if (next != null || grownMs >= MIN_CONTINUE_MS) {
+                    playing = Playback(recording, startAt = session.length)
+                    return
+                }
+            }
+        }
+        if (next == null) return
+        if (chosenDay == recording.day) chosenDay = next.day
+        playing = Playback(next)
     }
 
     HideSystemBars(fullscreen)
@@ -134,13 +182,28 @@ fun RecordingsScreen(camera: Camera, server: RecordingServer, onBack: () -> Unit
             }
         }
 
-        playing?.let { recording ->
-            key(recording.fileName) {
+        playing?.let { playback ->
+            val recording = playback.recording
+            key(recording.fileName, playback.startAt) {
                 KeepScreenOn()
                 val context = LocalContext.current
                 val scope = rememberCoroutineScope()
+                var finished by remember { mutableStateOf(false) }
                 val session = remember {
-                    RecordingSession(context, server, childPath(folder, recording.fileName), scope)
+                    RecordingSession(
+                        context = context,
+                        server = server,
+                        path = childPath(folder, recording.fileName),
+                        scope = scope,
+                        startAt = playback.startAt,
+                        onFinished = { finished = true },
+                    )
+                }
+                LaunchedEffect(finished) {
+                    if (finished) {
+                        playNext(playback, session)
+                        finished = false
+                    }
                 }
                 // Same setting as the live view.
                 val prefs = remember { context.getSharedPreferences(PREFS_SETTINGS, Context.MODE_PRIVATE) }
@@ -209,9 +272,9 @@ fun RecordingsScreen(camera: Camera, server: RecordingServer, onBack: () -> Unit
                 else -> RecordingList(
                     recordings = loaded,
                     chosenDay = chosenDay,
-                    playing = playing,
+                    playing = playing?.recording,
                     onDay = { chosenDay = it },
-                    onPlay = { playing = it },
+                    onPlay = { playing = Playback(it) },
                 )
             }
         }
@@ -246,7 +309,7 @@ private fun RecordingList(
     ) {
         items(byDay.getValue(day), key = { it.fileName }) { recording ->
             val label = @Composable { Text(clockTime(recording.startSeconds).take(5)) }
-            if (recording == playing) {
+            if (recording.fileName == playing?.fileName) {
                 Button(onClick = {}) { label() }
             } else {
                 OutlinedButton(onClick = { onPlay(recording) }) { label() }

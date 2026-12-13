@@ -36,6 +36,7 @@ Wymagany Android 7.0 lub nowszy.
   sieciowym (SMB). W **Serwer nagrań** wpisz adres folderu (np. `\\192.168.1.50\nagrania`), login
   i hasło, a w edycji każdej kamery wybierz jej folder. W podglądzie kamery pojawi się przycisk
   **Nagrania**: wybierasz dzień i godzinę, możesz przewijać i włączyć pełny ekran.
+  Po końcu nagrania samo włącza się następne.
 - Gdy kamera zgubi połączenie albo obraz się zatrzyma, aplikacja sama łączy się ponownie.
 - Lista kamer i dane serwera nagrań (razem z hasłami) są zaszyfrowane na telefonie i nie trafiają do kopii zapasowej w chmurze.
 
